@@ -1,0 +1,500 @@
+import React from 'react';
+import {
+  Check,
+  Crosshair,
+  HelpCircle,
+  MapPin,
+  Navigation,
+  X,
+} from 'lucide-react';
+import {
+  ALL_HELI_IDS,
+  HELI_CONFIG,
+  HeliId,
+  PlayMode,
+  PlayerRole,
+  PublicGameState,
+} from '../types/game';
+import { formatBuildingLabel, formatIntersectionLabel } from '../engine/rules';
+import { BoardSelectionPreview } from './GameBoard';
+
+interface ActionDockProps {
+  layout: 'mobile' | 'desktop';
+  publicState: PublicGameState;
+  playMode: PlayMode;
+  viewerRole: PlayerRole;
+  canInteract: boolean;
+  myHelis: HeliId[];
+  selectedHeliId: HeliId | null;
+  setupHeliId: HeliId | null;
+  validCulpritMovesCount: number;
+  culpritCurrentPos: { row: number; col: number } | null;
+  preview: BoardSelectionPreview;
+  noteMode: 'none' | 'suspect' | 'clear';
+  pinMode: boolean;
+  showPinButton: boolean;
+  onSelectHeli: (id: HeliId) => void;
+  onToggleNoteMode: (mode: 'suspect' | 'clear') => void;
+  onTogglePinMode: () => void;
+  onConfirm: () => void;
+  onCancelPreview: () => void;
+}
+
+export const ActionDock: React.FC<ActionDockProps> = ({
+  layout,
+  publicState,
+  viewerRole,
+  canInteract,
+  myHelis,
+  selectedHeliId,
+  setupHeliId,
+  validCulpritMovesCount,
+  culpritCurrentPos,
+  preview,
+  noteMode,
+  pinMode,
+  showPinButton,
+  onSelectHeli,
+  onToggleNoteMode,
+  onTogglePinMode,
+  onConfirm,
+  onCancelPreview,
+}) => {
+  const isPolice = viewerRole === 'police';
+
+  const previewSummary = (() => {
+    if (!preview) return null;
+    if (preview.kind === 'SETUP') {
+      return `${preview.heliId} → ${formatIntersectionLabel(preview.pos.row, preview.pos.col)} に配置`;
+    }
+    if (preview.kind === 'MOVE') {
+      return `${preview.heliId} → ${formatIntersectionLabel(preview.to.row, preview.to.col)} へ移動`;
+    }
+    if (preview.kind === 'SEARCH') {
+      return `${preview.heliId} → ビル ${formatBuildingLabel(preview.target.row, preview.target.col)} を捜索`;
+    }
+    if (preview.kind === 'CULPRIT_MOVE') {
+      return `ビル ${formatBuildingLabel(preview.pos.row, preview.pos.col)} に潜伏`;
+    }
+    return null;
+  })();
+
+  if (layout === 'mobile') {
+    return (
+      <div className="h-[118px] shrink-0 px-3 py-2 bg-slate-900/85 backdrop-blur-md border-t border-white/10 flex flex-col justify-between gap-1.5">
+        {isPolice ? (
+          <>
+            {/* 上段: ヘリ3機切替 + メモ/ピン */}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1 flex-1 min-w-0">
+                {ALL_HELI_IDS.map((id) => {
+                  const cfg = HELI_CONFIG[id];
+                  const heli = publicState.helis[id];
+                  const owned = myHelis.includes(id);
+                  const active =
+                    publicState.phase === 'POLICE_SETUP'
+                      ? setupHeliId === id
+                      : selectedHeliId === id;
+                  const disabled =
+                    !owned ||
+                    (publicState.phase === 'POLICE_TURN' && heli.actedThisRound) ||
+                    publicState.phase === 'POLICE_SETUP';
+
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={disabled || !canInteract}
+                      onClick={() => onSelectHeli(id)}
+                      className={`flex-1 min-w-0 px-2 py-1.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition ${
+                        active
+                          ? `${cfg.bgClass} ${cfg.borderClass} ${cfg.textClass}`
+                          : 'bg-slate-800/70 border-white/10 text-slate-300'
+                      } ${
+                        heli.actedThisRound && publicState.phase === 'POLICE_TURN'
+                          ? 'opacity-45'
+                          : !owned
+                            ? 'opacity-50'
+                            : ''
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: cfg.color }}
+                      />
+                      <span>{id}</span>
+                      <span className="text-[10px] opacity-80">
+                        {publicState.phase === 'POLICE_SETUP'
+                          ? heli.pos
+                            ? '済'
+                            : setupHeliId === id
+                              ? '配置'
+                              : '待'
+                          : heli.actedThisRound
+                            ? '済'
+                            : owned
+                              ? '可'
+                              : '他'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleNoteMode('suspect')}
+                  title="メモ: 怪しい (?)"
+                  className={`p-1.5 rounded-lg border text-xs transition ${
+                    noteMode === 'suspect'
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-300'
+                      : 'bg-slate-800/80 border-white/10 text-slate-400'
+                  }`}
+                >
+                  <HelpCircle className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleNoteMode('clear')}
+                  title="メモ: ないはず (×)"
+                  className={`p-1.5 rounded-lg border text-xs transition ${
+                    noteMode === 'clear'
+                      ? 'bg-slate-600/50 border-slate-300 text-white'
+                      : 'bg-slate-800/80 border-white/10 text-slate-400'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                {showPinButton && (
+                  <button
+                    type="button"
+                    onClick={onTogglePinMode}
+                    title="作戦ピン"
+                    className={`p-1.5 rounded-lg border text-xs transition ${
+                      pinMode
+                        ? 'bg-cyan-500/25 border-cyan-400 text-cyan-300'
+                        : 'bg-slate-800/80 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    <MapPin className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 下段: ガイド＆確定ボタン */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 text-xs text-slate-300 truncate">
+                {pinMode ? (
+                  <span className="text-cyan-300 font-semibold">
+                    ピンモード: 味方に合図する場所をタップ
+                  </span>
+                ) : noteMode !== 'none' ? (
+                  <span className="text-amber-300 font-semibold">
+                    メモモード({noteMode === 'suspect' ? '?' : '×'}): ビルをタップ
+                  </span>
+                ) : previewSummary ? (
+                  <span className="text-emerald-300 font-semibold">{previewSummary}</span>
+                ) : !canInteract ? (
+                  <span className="text-slate-400">
+                    {publicState.phase === 'CULPRIT_TURN'
+                      ? '犯人が潜伏先を選択中...'
+                      : '他プレイヤーの操作を待機中...'}
+                  </span>
+                ) : publicState.phase === 'POLICE_SETUP' ? (
+                  <span>{setupHeliId} の初期位置（緑の交差点）を選択</span>
+                ) : (
+                  <span>移動（緑）または捜索（黄枠）をタップ</span>
+                )}
+              </div>
+
+              {preview && canInteract && (
+                <button
+                  type="button"
+                  onClick={onCancelPreview}
+                  className="px-2.5 py-2.5 rounded-xl bg-slate-800 border border-white/10 text-slate-300 text-xs font-semibold"
+                >
+                  取消
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!preview || !canInteract}
+                onClick={onConfirm}
+                className="px-4 py-2.5 rounded-xl bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 active:scale-95 transition shrink-0"
+              >
+                <Check className="w-4 h-4" />
+                確定
+              </button>
+            </div>
+          </>
+        ) : (
+          /* 犯人用モバイルドック */
+          <>
+            <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-slate-300">
+                <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 font-bold">
+                  現在地:{' '}
+                  {culpritCurrentPos
+                    ? formatBuildingLabel(culpritCurrentPos.row, culpritCurrentPos.col)
+                    : '未配置'}
+                </span>
+                <span className="text-slate-400">
+                  移動候補: <strong className="text-white">{validCulpritMovesCount}</strong> 棟
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-slate-400">
+                {publicState.round === 1
+                  ? '黄色痕跡'
+                  : publicState.round === 6
+                    ? '赤色痕跡'
+                    : '青色痕跡'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 text-xs truncate">
+                {previewSummary ? (
+                  <span className="text-rose-300 font-semibold">{previewSummary}</span>
+                ) : !canInteract ? (
+                  <span className="text-slate-400">警察が捜索・移動を実行中...</span>
+                ) : (
+                  <span className="text-slate-200">
+                    {publicState.round === 1
+                      ? '潜伏するビルを1つ選択してください'
+                      : '赤枠の隣接ビルから移動先を選択'}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!preview || !canInteract}
+                onClick={onConfirm}
+                className="px-5 py-2.5 rounded-xl bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-lg shadow-rose-500/25 active:scale-95 transition shrink-0"
+              >
+                <Check className="w-4 h-4" />
+                ここに潜伏する
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  /* PC / 横画面サイドバー用 */
+  return (
+    <div className="rounded-2xl bg-slate-900/75 backdrop-blur-md border border-white/10 p-3.5 flex flex-col gap-3">
+      {isPolice ? (
+        <>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-300 tracking-wide">
+              警察ヘリコプター制御
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onToggleNoteMode('suspect')}
+                className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                  noteMode === 'suspect'
+                    ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                    : 'bg-slate-800/80 border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                <HelpCircle className="w-3.5 h-3.5" />?
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleNoteMode('clear')}
+                className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                  noteMode === 'clear'
+                    ? 'bg-slate-600/50 border-slate-300 text-white'
+                    : 'bg-slate-800/80 border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />×
+              </button>
+              {showPinButton && (
+                <button
+                  type="button"
+                  onClick={onTogglePinMode}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                    pinMode
+                      ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                      : 'bg-slate-800/80 border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  ピン
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {ALL_HELI_IDS.map((id) => {
+              const cfg = HELI_CONFIG[id];
+              const heli = publicState.helis[id];
+              const owned = myHelis.includes(id);
+              const active =
+                publicState.phase === 'POLICE_SETUP'
+                  ? setupHeliId === id
+                  : selectedHeliId === id;
+              const disabled =
+                !owned ||
+                (publicState.phase === 'POLICE_TURN' && heli.actedThisRound) ||
+                publicState.phase === 'POLICE_SETUP';
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={disabled || !canInteract}
+                  onClick={() => onSelectHeli(id)}
+                  className={`p-2 rounded-xl border text-left transition ${
+                    active
+                      ? `${cfg.bgClass} ${cfg.borderClass} ${cfg.textClass}`
+                      : 'bg-slate-800/60 border-white/10 text-slate-300 hover:bg-slate-800'
+                  } ${
+                    heli.actedThisRound && publicState.phase === 'POLICE_TURN'
+                      ? 'opacity-45'
+                      : !owned
+                        ? 'opacity-50'
+                        : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-xs">{id}</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: cfg.color }}
+                    />
+                  </div>
+                  <div className="text-[11px] font-mono mt-1 opacity-85">
+                    {heli.pos ? formatIntersectionLabel(heli.pos.row, heli.pos.col) : '未配置'}
+                  </div>
+                  <div className="text-[10px] mt-0.5 opacity-75">
+                    {publicState.phase === 'POLICE_SETUP'
+                      ? heli.pos
+                        ? '配置済'
+                        : setupHeliId === id
+                          ? '配置中'
+                          : '待機'
+                      : heli.actedThisRound
+                        ? '行動済'
+                        : owned
+                          ? '待機中'
+                          : '他担当'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl bg-slate-950/60 border border-white/10 px-3 py-2 text-xs text-slate-300 min-h-[40px] flex items-center gap-2">
+            {preview?.kind === 'SEARCH' ? (
+              <Crosshair className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : (
+              <Navigation className="w-4 h-4 text-cyan-400 shrink-0" />
+            )}
+            <span className="truncate">
+              {pinMode
+                ? 'ピンモード: 盤面タップで警察チームに合図'
+                : noteMode !== 'none'
+                  ? `メモモード (${noteMode === 'suspect' ? '?' : '×'}): ビルをタップ`
+                  : previewSummary
+                    ? previewSummary
+                    : !canInteract
+                      ? publicState.phase === 'CULPRIT_TURN'
+                        ? '犯人の行動を待機中...'
+                        : '他プレイヤーの操作を待機中...'
+                      : publicState.phase === 'POLICE_SETUP'
+                        ? `${setupHeliId} の初期交差点（緑）をタップ`
+                        : '緑の交差点（移動）または黄枠ビル（捜索）をタップ'}
+            </span>
+          </div>
+
+          <div className="flex gap-2">
+            {preview && canInteract && (
+              <button
+                type="button"
+                onClick={onCancelPreview}
+                className="px-3 py-2.5 rounded-xl bg-slate-800 border border-white/10 text-slate-300 text-xs font-bold hover:bg-slate-700"
+              >
+                取消
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!preview || !canInteract}
+              onClick={onConfirm}
+              className="flex-1 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/20 active:scale-[0.98] transition"
+            >
+              <Check className="w-4 h-4" />
+              アクションを確定
+            </button>
+          </div>
+        </>
+      ) : (
+        /* 犯人用デスクトップサイドバー */
+        <>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-rose-300 tracking-wide">
+              逃走ルート指示
+            </span>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+              {publicState.round === 1
+                ? 'R1 黄色痕跡'
+                : publicState.round === 6
+                  ? 'R6 赤色痕跡'
+                  : `R${publicState.round} 青色痕跡`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-xl bg-slate-950/60 border border-white/10 p-2.5">
+              <div className="text-[10px] text-slate-400">現在潜伏ビル</div>
+              <div className="font-mono font-bold text-base text-white mt-0.5">
+                {culpritCurrentPos
+                  ? formatBuildingLabel(culpritCurrentPos.row, culpritCurrentPos.col)
+                  : '未潜伏'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/60 border border-white/10 p-2.5">
+              <div className="text-[10px] text-slate-400">移動可能な候補</div>
+              <div className="font-mono font-bold text-base text-rose-300 mt-0.5">
+                {validCulpritMovesCount} 棟
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-950/60 border border-white/10 px-3 py-2 text-xs text-slate-300 min-h-[40px] flex items-center">
+            {previewSummary ? (
+              <span className="text-rose-300 font-semibold">{previewSummary}</span>
+            ) : !canInteract ? (
+              <span className="text-slate-400">警察が捜索・移動を行っています...</span>
+            ) : (
+              <span>
+                {publicState.round === 1
+                  ? '盤面から開始ビルを選択してください'
+                  : '赤枠の未訪問隣接ビルから選択してください'}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={!preview || !canInteract}
+            onClick={onConfirm}
+            className="w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:bg-slate-800 disabled:text-slate-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-500/25 active:scale-[0.98] transition"
+          >
+            <Check className="w-4 h-4" />
+            ここに潜伏する
+          </button>
+        </>
+      )}
+    </div>
+  );
+};

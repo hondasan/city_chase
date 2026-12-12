@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #070b14;
+    color: #f1f5f9;
+    font-family:
+      'Inter',
+      'Hiragino Sans',
+      'Hiragino Kaku Gothic ProN',
+      'Noto Sans JP',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@keyframes spin-rotor {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes radar-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes ping-ripple {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes scan-beam {
+  0% {
+    transform: translateY(-28px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(34px);
+    opacity: 0;
+  }
+}
+
+@keyframes patlite-flash {
+  0%,
+  100% {
+    box-shadow:
+      0 0 40px rgba(244, 63, 94, 0.7),
+      inset 0 0 60px rgba(244, 63, 94, 0.35);
+    border-color: rgba(244, 63, 94, 0.8);
+  }
+  50% {
+    box-shadow:
+      0 0 40px rgba(6, 182, 212, 0.7),
+      inset 0 0 60px rgba(6, 182, 212, 0.35);
+    border-color: rgba(6, 182, 212, 0.8);
+  }
+}
+
+@keyframes pulse-glow {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes cutin-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(8px);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  85% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.03) translateY(-4px);
+  }
+}
+
+.animate-rotor {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spin-rotor 0.45s linear infinite;
+}
+
+.animate-radar-sweep {
+  animation: radar-sweep 1.8s ease-in-out infinite;
+}
+
+.animate-ping-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ping-ripple 1.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-scan-beam {
+  animation: scan-beam 0.72s ease-in-out infinite;
+}
+
+.animate-patlite {
+  animation: patlite-flash 0.55s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 1.8s ease-in-out infinite;
+}
+
+.animate-cutin {
+  animation: cutin-in 1.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
