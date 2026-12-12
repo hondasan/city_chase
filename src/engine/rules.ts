@@ -384,6 +384,7 @@ function advanceAfterPoliceAction(
   state: PublicGameState,
   nextHelis: Record<HeliId, HeliState>,
   logs: LogEntry[],
+  fullHistoryOnEscape?: CulpritStep[],
 ): PublicGameState {
   if (!allHelisActed(nextHelis)) {
     return {
@@ -400,6 +401,8 @@ function advanceAfterPoliceAction(
       phase: 'GAME_OVER',
       winner: 'culprit',
       winReason: 'ESCAPED',
+      revealedCulpritHistory: fullHistoryOnEscape ?? state.revealedCulpritHistory,
+      pendingSearch: null,
       logs: [
         ...logs,
         makeLog(MAX_ROUNDS, '第11ラウンド終了！犯人が逃げ切りました！', 'alert', '-esc'),
@@ -424,6 +427,7 @@ export function applyPoliceMove(
   state: PublicGameState,
   heliId: HeliId,
   to: IntersectionPos,
+  fullHistoryOnEscape?: CulpritStep[],
 ): PublicGameState {
   if (state.phase !== 'POLICE_TURN') return state;
   const heli = state.helis[heliId];
@@ -463,6 +467,7 @@ export function applyPoliceMove(
     },
     nextHelis,
     logs,
+    fullHistoryOnEscape,
   );
 }
 
@@ -476,6 +481,7 @@ export function applySearchResult(
     clueColor?: ClueColor;
     clueRound?: number;
     fullHistory?: CulpritStep[];
+    fullHistoryOnEscape?: CulpritStep[];
   },
 ): PublicGameState {
   if (state.phase !== 'POLICE_TURN') return state;
@@ -593,6 +599,7 @@ export function applySearchResult(
     },
     nextHelis,
     logs,
+    params.fullHistoryOnEscape,
   );
 }
 

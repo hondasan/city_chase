@@ -40,6 +40,7 @@ import {
   bKey,
   createInitialPublicState,
   evaluateSearch,
+  formatBuildingLabel,
   getClueColorForRound,
   getHeliDisplayName,
   getNextSetupHeli,
@@ -105,6 +106,102 @@ function getConnectionTitleJa(status: ConnectionStatus): string {
   }
 }
 
+function describeBuildingForViewer(
+  pos: BuildingPos,
+  publicState: PublicGameState,
+  viewerRole: PlayerRole,
+  culpritHistory: CulpritStep[],
+  notes: Record<string, NoteMark>,
+): string {
+  const bLabel = formatBuildingLabel(pos.row, pos.col);
+  const key = bKey(pos.row, pos.col);
+  const isGameOver = publicState.phase === 'GAME_OVER';
+  const revealed = publicState.revealedCulpritHistory ?? [];
+  const activeHistory = isGameOver && revealed.length > 0 ? revealed : culpritHistory;
+
+  if (isGameOver) {
+    const step = activeHistory.find((s) => s.row === pos.row && s.col === pos.col);
+    if (step) {
+      const colorJa =
+        step.color === 'yellow'
+          ? '黄色い痕跡'
+          : step.color === 'red'
+            ? '赤い痕跡'
+            : '青い痕跡';
+      const isLast =
+        activeHistory.length > 0 &&
+        activeHistory[activeHistory.length - 1].round === step.round;
+      const suffix =
+        isLast && publicState.winReason === 'ARREST'
+          ? '【現行犯逮捕地点】'
+          : isLast && publicState.winReason === 'ESCAPED'
+            ? '【最終逃走地点】'
+            : '';
+      return `ビル ${bLabel}：犯人が第${step.round}ラウンドに潜伏した場所（${colorJa}）${suffix}`;
+    }
+    const empty = publicState.emptySearches.find(
+      (e) => e.row === pos.row && e.col === pos.col,
+    );
+    if (empty) {
+      return `ビル ${bLabel}：犯人は通過せず（第${empty.lastSearchedRound}ラウンドに捜索→異常なし）`;
+    }
+    return `ビル ${bLabel}：犯人は通過していないビル`;
+  }
+
+  if (viewerRole === 'culprit') {
+    const step = activeHistory.find((s) => s.row === pos.row && s.col === pos.col);
+    if (step) {
+      const isCurr =
+        activeHistory.length > 0 &&
+        activeHistory[activeHistory.length - 1].round === step.round;
+      if (isCurr) {
+        return `ビル ${bLabel}：現在の潜伏先（第${step.round}ラウンド）`;
+      }
+      const discovered = publicState.discoveredClues.some(
+        (c) => c.row === pos.row && c.col === pos.col,
+      );
+      return `ビル ${bLabel}：第${step.round}ラウンドの通過跡（${discovered ? '警察に発見済み' : '未発見・再訪問不可'}）`;
+    }
+    return `ビル ${bLabel}：まだ通っていないビル`;
+  }
+
+  // 警察視点
+  const note = notes[key];
+  const noteSuffix =
+    note === 'suspect' ? '［メモ：怪しい(?)］' : note === 'clear' ? '［メモ：ないはず(×)］' : '';
+
+  const clue = publicState.discoveredClues.find(
+    (c) => c.row === pos.row && c.col === pos.col,
+  );
+  if (clue) {
+    if (clue.clueRound !== undefined) {
+      const colorJa =
+        clue.color === 'yellow'
+          ? '黄色い痕跡'
+          : clue.color === 'red'
+            ? '赤い痕跡'
+            : '青い痕跡';
+      return `ビル ${bLabel}：${colorJa}（犯人が第${clue.clueRound}ラウンドにいた場所）${noteSuffix}`;
+    }
+    if (clue.color === 'yellow') {
+      return `ビル ${bLabel}：黄色い痕跡（犯人が第1ラウンドにいた場所）${noteSuffix}`;
+    }
+    if (clue.color === 'red') {
+      return `ビル ${bLabel}：赤い痕跡（犯人が第6ラウンドにいた場所）${noteSuffix}`;
+    }
+    return `ビル ${bLabel}：青い痕跡（第2〜5・7〜11ラウンドのどこかで通過）${noteSuffix}`;
+  }
+
+  const empty = publicState.emptySearches.find(
+    (e) => e.row === pos.row && e.col === pos.col,
+  );
+  if (empty) {
+    return `ビル ${bLabel}：第${empty.lastSearchedRound}ラウンドに捜索済み・異常なし（第${empty.lastSearchedRound + 1}ラウンド以降に入った可能性あり）${noteSuffix}`;
+  }
+
+  return `ビル ${bLabel}：まだ捜索していないビル${noteSuffix}`;
+}
+
 export default function App() {
   const myPlayerId = useMemo(() => getOrCreatePlayerId(), []);
   const initialRoom = useMemo(() => getInitialRoomParam(), []);
@@ -144,6 +241,7 @@ export default function App() {
   // 操作UI状態
   const [selectedHeliId, setSelectedHeliId] = useState<HeliId | null>('H1');
   const [preview, setPreview] = useState<BoardSelectionPreview>(null);
+  const [inspectedBuilding, setInspectedBuilding] = useState<BuildingPos | null>(null);
   const [noteMode, setNoteMode] = useState<'none' | 'suspect' | 'clear'>('none');
   const [pinMode, setPinMode] = useState<boolean>(false);
   const [notes, setNotes] = useState<Record<string, NoteMark>>({});
@@ -244,7 +342,7 @@ export default function App() {
     }
   }, [playMode, roomCode, viewerRole, culpritHistory]);
 
-  // 検索結果のアニメーション＆状態反映（関数型更新により連続操作時の状態上書きを防止）
+  // 検索結果のアニメーション＆状態反映（React 19 の自動バッチングでも確実に後続処理を実行する）
   const commitSearchResult = useCallback(
     (
       params: {
@@ -255,6 +353,7 @@ export default function App() {
         clueColor?: 'yellow' | 'red' | 'blue';
         clueRound?: number;
         fullHistory?: CulpritStep[];
+        fullHistoryOnEscape?: CulpritStep[];
       },
       onCommitted?: (nextState: PublicGameState) => void,
     ) => {
@@ -267,18 +366,15 @@ export default function App() {
 
       window.setTimeout(() => {
         setScanTarget(null);
-        let committedNext: PublicGameState | null = null;
-        let alreadyDiscovered = false;
+        const latest = publicStateRef.current;
+        if (!latest) return;
 
-        setPublicState((curr) => {
-          if (!curr) return curr;
-          alreadyDiscovered = curr.discoveredClues.some(
-            (c) => c.row === params.target.row && c.col === params.target.col,
-          );
-          const next = applySearchResult(curr, params);
-          committedNext = next;
-          return next;
-        });
+        const alreadyDiscovered = latest.discoveredClues.some(
+          (c) => c.row === params.target.row && c.col === params.target.col,
+        );
+        const predictedNext = applySearchResult(latest, params);
+
+        setPublicState((curr) => (curr ? applySearchResult(curr, params) : curr));
 
         const heliName = getHeliDisplayName(params.heliId);
 
@@ -302,20 +398,18 @@ export default function App() {
           sound.playEmpty();
         }
 
-        if (committedNext) {
-          const nextState: PublicGameState = committedNext;
-          if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
-            sound.playEscape();
-            triggerCutin('逃走成功！', '犯人が11ラウンド逃げ切りました！', 'culprit');
-          } else if (
-            nextState.phase === 'CULPRIT_TURN' &&
-            nextState.round >= 9 &&
-            nextState.round !== params.round
-          ) {
-            sound.playLateRoundAlert();
-          }
-          onCommitted?.(nextState);
+        if (predictedNext.phase === 'GAME_OVER' && predictedNext.winReason === 'ESCAPED') {
+          sound.playEscape();
+          triggerCutin('逃走成功！', '犯人が11ラウンド逃げ切りました！', 'culprit');
+        } else if (
+          predictedNext.phase === 'CULPRIT_TURN' &&
+          predictedNext.round >= 9 &&
+          predictedNext.round !== params.round
+        ) {
+          sound.playLateRoundAlert();
         }
+
+        onCommitted?.(predictedNext);
       }, 480);
     },
     [triggerCutin],
@@ -773,6 +867,7 @@ export default function App() {
       setCulpritHistory([]);
       setNotes({});
       setPreview(null);
+      setInspectedBuilding(null);
       setNoteMode('none');
       setPinMode(false);
       setReplayFrameIndex(0);
@@ -922,11 +1017,15 @@ export default function App() {
       const timer = window.setTimeout(() => {
         const decision = chooseCpuPoliceAction(publicState, activeHeli, diff);
         if (decision.action === 'MOVE') {
-          const next = applyPoliceMove(publicState, activeHeli, decision.to);
+          const next = applyPoliceMove(
+            publicState,
+            activeHeli,
+            decision.to,
+            culpritHistory,
+          );
           sound.playHeliMove();
           setPublicState(next);
           if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED') {
-            setPublicState(applyCulpritEscaped(next, culpritHistory));
             sound.playEscape();
             triggerCutin('逃走成功！', '11ラウンド逃げ切りに成功しました！', 'culprit');
           }
@@ -945,13 +1044,7 @@ export default function App() {
               clueColor: ev.clueColor,
               clueRound: ev.clueRound,
               fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
-            },
-            (nextState) => {
-              if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
-                setPublicState((curr) =>
-                  curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
-                );
-              }
+              fullHistoryOnEscape: culpritHistory,
             },
           );
         }
@@ -1102,7 +1195,12 @@ export default function App() {
       }
 
       if (targetPreview.kind === 'MOVE') {
-        const next = applyPoliceMove(publicState, targetPreview.heliId, targetPreview.to);
+        const next = applyPoliceMove(
+          publicState,
+          targetPreview.heliId,
+          targetPreview.to,
+          playMode !== 'online' ? culpritHistory : undefined,
+        );
         sound.playHeliMove();
         setPublicState(next);
 
@@ -1118,7 +1216,6 @@ export default function App() {
           else p2pRef.current?.sendToHost(msg);
         } else {
           if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED') {
-            setPublicState(applyCulpritEscaped(next, culpritHistory));
             sound.playEscape();
             triggerCutin('逃走成功！', '犯人が11ラウンド逃げ切りました！', 'culprit');
           } else if (playMode === 'offline' && next.phase === 'CULPRIT_TURN') {
@@ -1167,13 +1264,10 @@ export default function App() {
               clueColor: ev.clueColor,
               clueRound: ev.clueRound,
               fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
+              fullHistoryOnEscape: culpritHistory,
             },
             (nextState) => {
-              if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
-                setPublicState((curr) =>
-                  curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
-                );
-              } else if (playMode === 'offline' && nextState.phase === 'CULPRIT_TURN') {
+              if (playMode === 'offline' && nextState.phase === 'CULPRIT_TURN') {
                 // オフライン時は最後の捜索結果や痕跡発見を確認してから画面隠しカバーを出す
                 const delayMs = ev.result === 'CLUE' ? 1400 : 750;
                 window.setTimeout(() => {
@@ -1201,7 +1295,7 @@ export default function App() {
     ],
   );
 
-  // 盤面タップハンドラ（1タップでプレビュー、同じ対象再タップで確定）
+  // 盤面タップハンドラ（どのビルをタップしても詳細説明を表示し、有効手ならプレビュー/確定）
   const handleClickBuilding = (pos: BuildingPos) => {
     if (!publicState) return;
 
@@ -1233,12 +1327,26 @@ export default function App() {
         else next[k] = noteMode;
         return next;
       });
+      setInspectedBuilding(pos);
       return;
     }
 
-    if (!canInteract) return;
+    // どのビルでもタップで意味・状態の詳細説明を表示
+    setInspectedBuilding(pos);
+
+    if (!canInteract) {
+      sound.playTap();
+      return;
+    }
 
     if (viewerRole === 'culprit' && publicState.phase === 'CULPRIT_TURN') {
+      const isValid = validCulpritMoves.some(
+        (m) => m.row === pos.row && m.col === pos.col,
+      );
+      if (!isValid) {
+        sound.playTap();
+        return;
+      }
       if (
         preview?.kind === 'CULPRIT_MOVE' &&
         preview.pos.row === pos.row &&
@@ -1253,6 +1361,13 @@ export default function App() {
     }
 
     if (viewerRole === 'police' && publicState.phase === 'POLICE_TURN' && selectedHeliId) {
+      const isValid = validHeliSearches.some(
+        (b) => b.row === pos.row && b.col === pos.col,
+      );
+      if (!isValid) {
+        sound.playTap();
+        return;
+      }
       if (
         preview?.kind === 'SEARCH' &&
         preview.heliId === selectedHeliId &&
@@ -1264,6 +1379,8 @@ export default function App() {
         sound.playTap();
         setPreview({ kind: 'SEARCH', heliId: selectedHeliId, target: pos });
       }
+    } else {
+      sound.playTap();
     }
   };
 
@@ -1394,8 +1511,45 @@ export default function App() {
     setPublicState(null);
     setCulpritHistory([]);
     setPreview(null);
+    setInspectedBuilding(null);
     setPrivacyCover(null);
   };
+
+  // オンライン対戦時の逃走成功履歴送信の安全ネット
+  useEffect(() => {
+    if (
+      playMode === 'online' &&
+      publicState?.phase === 'GAME_OVER' &&
+      publicState.winReason === 'ESCAPED' &&
+      !publicState.revealedCulpritHistory &&
+      viewerRole === 'culprit' &&
+      culpritHistory.length > 0
+    ) {
+      const escapedMsg: P2PMessage = {
+        type: 'CULPRIT_ESCAPED',
+        fullHistory: culpritHistory,
+      };
+      setPublicState((curr) =>
+        curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
+      );
+      if (isHost) {
+        p2pRef.current?.broadcast(escapedMsg);
+      } else {
+        p2pRef.current?.sendToHost(escapedMsg);
+      }
+    }
+  }, [playMode, publicState, viewerRole, culpritHistory, isHost]);
+
+  const inspectedDescription = useMemo(() => {
+    if (!publicState || !inspectedBuilding) return null;
+    return describeBuildingForViewer(
+      inspectedBuilding,
+      publicState,
+      viewerRole,
+      culpritHistory,
+      notes,
+    );
+  }, [inspectedBuilding, publicState, viewerRole, culpritHistory, notes]);
 
   // リプレイフレーム生成
   const replayData = useMemo(() => {
@@ -1553,6 +1707,7 @@ export default function App() {
                   : culpritHistory
               }
               preview={preview}
+              inspectedBuilding={inspectedBuilding}
               noteMode={noteMode}
               pinMode={pinMode}
               notes={notes}
@@ -1569,6 +1724,21 @@ export default function App() {
             />
           </div>
         </div>
+
+        {/* ビル詳細説明バー（盤面タップで表示・ノースクロール維持のフローティング1行バー） */}
+        {inspectedDescription && (
+          <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] sm:max-w-[85%] console-panel rounded-full px-3.5 py-1.5 flex items-center gap-2 text-[11px] sm:text-xs text-slate-100 shadow-xl">
+            <span className="truncate font-semibold">{inspectedDescription}</span>
+            <button
+              type="button"
+              onClick={() => setInspectedBuilding(null)}
+              className="p-0.5 rounded-full bg-slate-800 text-slate-300 hover:text-white shrink-0"
+              aria-label="説明を閉じる"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* スタンプトースト通知 */}
         {stamps.length > 0 && (

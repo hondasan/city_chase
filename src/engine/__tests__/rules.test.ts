@@ -176,6 +176,13 @@ describe('rules', () => {
     state = applyPoliceSetup(state, 'H2', { row: 0, col: 3 });
     state = applyPoliceSetup(state, 'H3', { row: 3, col: 0 });
 
+    const escapeHistory: CulpritStep[] = Array.from({ length: 11 }, (_, idx) => ({
+      round: idx + 1,
+      row: 4,
+      col: (idx % 5) as 0 | 1 | 2 | 3 | 4,
+      color: getClueColorForRound(idx + 1),
+    }));
+
     for (let r = 1; r <= 11; r++) {
       state = applyCulpritMoved(state, r);
       expect(state.phase).toBe('POLICE_TURN');
@@ -198,12 +205,14 @@ describe('rules', () => {
         target: { row: 4, col: 0 },
         round: r,
         result: 'EMPTY',
+        fullHistoryOnEscape: r === 11 ? escapeHistory : undefined,
       });
     }
 
     expect(state.phase).toBe('GAME_OVER');
     expect(state.winner).toBe('culprit');
     expect(state.winReason).toBe('ESCAPED');
+    expect(state.revealedCulpritHistory).toEqual(escapeHistory);
   });
 
   it('handles move and trapped transition properly', () => {
