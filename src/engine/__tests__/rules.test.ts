@@ -14,7 +14,6 @@ import {
   getValidCulpritMoves,
   getValidHeliMoves,
   isCulpritTrapped,
-  isNearMiss,
 } from '../rules';
 import { CulpritStep } from '../../types/game';
 
@@ -45,25 +44,10 @@ describe('rules', () => {
       { round: 3, row: 1, col: 1, color: 'blue' },
       { round: 4, row: 1, col: 0, color: 'blue' },
     ];
-    // (1,0) の隣接は (0,0)[訪問済], (1,1)[訪問済], (2,0)[未訪問]
     const movesFrom10 = getValidCulpritMoves(5, history);
     expect(movesFrom10).toEqual([{ row: 2, col: 0 }]);
     expect(isCulpritTrapped(5, history)).toBe(false);
 
-    // 周囲すべて訪問済みにするケース: (0,0)から(0,1)->(1,1)->(1,0)->(2,0)->(2,1)->(3,1)->(3,0) などではなく、
-    // 単純に角 (0,0) に隣接する (0,1) と (1,0) を既に訪問済みにしてから (0,0) に到達した場合をテスト
-    const trappedHistory: CulpritStep[] = [
-      { round: 1, row: 0, col: 2, color: 'yellow' },
-      { round: 2, row: 0, col: 1, color: 'blue' },
-      { round: 3, row: 1, col: 1, color: 'blue' },
-      { round: 4, row: 1, col: 0, color: 'blue' },
-      // ここからは (2,0) か (0,0) だが、もし先に (0,1) と (1,0) を埋めて (0,0) に戻る経路:
-    ];
-    expect(isCulpritTrapped(5, trappedHistory)).toBe(false);
-
-    // (0,1) -> (1,1) -> (1,0) -> (2,0) -> (2,1) -> (1,2)... の代わりに直接詰む小ループ:
-    // (0,2) -> (0,1) -> (1,1) -> (1,0) -> (2,0)... ではなく、隅(0,0)の隣接2マス(0,1),(1,0)が訪問済みで最後に(0,0)に入ることは4近傍2部グラフ上できないため、
-    // 3マス囲み: (1,1) の周囲4マス (0,1),(2,1),(1,0),(1,2) が全て訪問済みのとき (1,1) が詰む。
     const deadEndHistory: CulpritStep[] = [
       { round: 1, row: 0, col: 0, color: 'yellow' },
       { round: 2, row: 0, col: 1, color: 'blue' },
@@ -79,7 +63,7 @@ describe('rules', () => {
     expect(isCulpritTrapped(10, deadEndHistory)).toBe(true);
   });
 
-  it('prevents heli collision and evaluates search results with beginnerMode option', () => {
+  it('prevents heli collision and evaluates search results accurately without false clues', () => {
     let state = createInitialPublicState(1, { beginnerMode: false });
     state = applyPoliceSetup(state, 'H1', { row: 0, col: 0 });
     state = applyPoliceSetup(state, 'H2', { row: 0, col: 1 });
@@ -87,12 +71,12 @@ describe('rules', () => {
     expect(state.phase).toBe('CULPRIT_TURN');
 
     const h1Moves = getValidHeliMoves('H1', state.helis);
-    // (0,1) には H2 がいるので移動不可、(1,0) のみ
     expect(h1Moves).toEqual([{ row: 1, col: 0 }]);
 
     const around00 = getBuildingsAroundIntersection({ row: 0, col: 0 });
     expect(around00.map((b) => bKey(b.row, b.col))).toEqual(['0,0', '0,1', '1,0', '1,1']);
 
+    // 犯人経路: (0,0) -> (0,1)。隣接 (1,0) や (1,1) は未訪問なので絶対に EMPTY のまま
     const culprit: CulpritStep[] = [
       { round: 1, row: 0, col: 0, color: 'yellow' },
       { round: 2, row: 0, col: 1, color: 'blue' },
@@ -107,9 +91,83 @@ describe('rules', () => {
       clueColor: 'yellow',
       clueRound: 1,
     });
+    expect(evaluateSearch({ row: 1, col: 0 }, culprit, true)).toEqual({ result: 'EMPTY' });
+    expect(evaluateSearch({ row: 1, col: 1 }, culprit, true)).toEqual({ result: 'EMPTY' });
     expect(evaluateSearch({ row: 4, col: 4 }, culprit, true)).toEqual({ result: 'EMPTY' });
-    expect(isNearMiss({ row: 0, col: 0 }, { row: 0, col: 1 })).toBe(true);
-    expect(isNearMiss({ row: 1, col: 0 }, { row: 0, col: 1 })).toBe(false);
+  });
+
+  it('transitions a building accurately from EMPTY (before) -> ARREST (staying) -> CLUE (after)', () => {
+    const target = { row: 1, col: 2 } as const;
+    const step1: CulpritStep[] = [{ round: 1, row: 0, col: 2, color: 'yellow' }];
+    expect(evaluateSearch(target, step1, true)).toEqual({ result: 'EMPTY' });
+
+    const step2: CulpritStep[] = [
+      ...step1,
+      { round: 2, row: 1, col: 2, color: 'blue' },
+    ];
+    expect(evaluateSearch(target, step2, true)).toEqual({ result: 'ARREST' });
+
+    const step3: CulpritStep[] = [
+      ...step2,
+      { round: 3, row: 2, col: 2, color: 'blue' },
+    ];
+    expect(evaluateSearch(target, step3, false)).toEqual({
+      result: 'CLUE',
+      clueColor: 'blue',
+    });
+  });
+
+  it('does not duplicate discoveredClues on re-search and rejects out-of-range searches', () => {
+    let state = createInitialPublicState(7, { beginnerMode: false });
+    state = applyPoliceSetup(state, 'H1', { row: 0, col: 0 });
+    state = applyPoliceSetup(state, 'H2', { row: 0, col: 3 });
+    state = applyPoliceSetup(state, 'H3', { row: 3, col: 0 });
+
+    state = applyCulpritMoved(state, 1);
+
+    // 範囲外ビル (4,4) を H1 (0,0) で捜索しようとしても拒否される
+    const rejected = applySearchResult(state, {
+      heliId: 'H1',
+      target: { row: 4, col: 4 },
+      round: 1,
+      result: 'EMPTY',
+    });
+    expect(rejected).toBe(state);
+
+    // H1 が (0,0) で黄色痕跡を発見
+    state = applySearchResult(state, {
+      heliId: 'H1',
+      target: { row: 0, col: 0 },
+      round: 1,
+      result: 'CLUE',
+      clueColor: 'yellow',
+    });
+    expect(state.discoveredClues).toHaveLength(1);
+
+    state = applySearchResult(state, {
+      heliId: 'H2',
+      target: { row: 0, col: 4 },
+      round: 1,
+      result: 'EMPTY',
+    });
+    state = applySearchResult(state, {
+      heliId: 'H3',
+      target: { row: 4, col: 0 },
+      round: 1,
+      result: 'EMPTY',
+    });
+
+    // R2 で H1 が同じ (0,0) を再捜索しても discoveredClues は増えない
+    state = applyCulpritMoved(state, 2);
+    state = applySearchResult(state, {
+      heliId: 'H1',
+      target: { row: 0, col: 0 },
+      round: 2,
+      result: 'CLUE',
+      clueColor: 'yellow',
+    });
+    expect(state.discoveredClues).toHaveLength(1);
+    expect(state.logs[state.logs.length - 1].text).toContain('再確認');
   });
 
   it('advances full 11 rounds to culprit escape if never caught', () => {

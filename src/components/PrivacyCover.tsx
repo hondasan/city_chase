@@ -17,22 +17,22 @@ export const PrivacyCover: React.FC<PrivacyCoverProps> = ({
 }) => {
   const isCulprit = nextRole === 'culprit';
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060A14]/98 backdrop-blur-xl px-6 text-center select-none">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060A14] px-6 text-center select-none">
       <div
-        className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-5 border ${
+        className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-5 border-2 ${
           isCulprit
-            ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-            : 'bg-cyan-500/15 border-cyan-400/40 text-cyan-300'
+            ? 'bg-rose-500/15 border-rose-400/50 text-rose-300'
+            : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
         }`}
       >
         {isCulprit ? <UserX className="w-8 h-8" /> : <Shield className="w-8 h-8" />}
       </div>
 
-      <div className="text-xs font-mono tracking-[0.25em] text-slate-400 uppercase mb-2">
-        ROUND {round} / 11 — OFFLINE PASS &amp; PLAY
+      <div className="text-xs font-bold tracking-widest text-slate-400 mb-2">
+        第{round}ラウンド（全11）— 1台で交互に対戦
       </div>
 
-      <h2 className="text-2xl sm:text-3xl font-extrabold text-white mb-2">
+      <h2 className="text-2xl sm:text-3xl font-black text-white mb-2">
         {isCulprit ? '犯人に端末を渡してください' : '警察に端末を渡してください'}
       </h2>
 
@@ -41,10 +41,10 @@ export const PrivacyCover: React.FC<PrivacyCoverProps> = ({
       <button
         type="button"
         onClick={onUnlock}
-        className={`inline-flex items-center gap-2.5 px-7 py-4 rounded-2xl font-bold text-base shadow-lg active:scale-95 transition ${
+        className={`btn-console inline-flex items-center gap-2.5 px-7 py-4 rounded-2xl font-black text-base ${
           isCulprit
-            ? 'bg-rose-500 hover:bg-rose-400 text-white shadow-rose-500/25'
-            : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/25'
+            ? 'bg-gradient-to-b from-rose-400 to-rose-600 text-white'
+            : 'bg-gradient-to-b from-cyan-400 to-cyan-600 text-slate-950'
         }`}
       >
         <EyeOff className="w-5 h-5" />

@@ -16,6 +16,7 @@ export type HeliId = 'H1' | 'H2' | 'H3';
 export interface HeliStyleConfig {
   id: HeliId;
   label: string;
+  shortNum: '1' | '2' | '3';
   color: string;
   glow: string;
   bgClass: string;
@@ -27,6 +28,7 @@ export const HELI_CONFIG: Record<HeliId, HeliStyleConfig> = {
   H1: {
     id: 'H1',
     label: '1号機',
+    shortNum: '1',
     color: '#06B6D4',
     glow: 'rgba(6, 182, 212, 0.5)',
     bgClass: 'bg-cyan-500/20',
@@ -36,6 +38,7 @@ export const HELI_CONFIG: Record<HeliId, HeliStyleConfig> = {
   H2: {
     id: 'H2',
     label: '2号機',
+    shortNum: '2',
     color: '#10B981',
     glow: 'rgba(16, 185, 129, 0.5)',
     bgClass: 'bg-emerald-500/20',
@@ -45,6 +48,7 @@ export const HELI_CONFIG: Record<HeliId, HeliStyleConfig> = {
   H3: {
     id: 'H3',
     label: '3号機',
+    shortNum: '3',
     color: '#8B5CF6',
     glow: 'rgba(139, 92, 246, 0.5)',
     bgClass: 'bg-violet-500/20',

@@ -6,6 +6,7 @@ import {
   ClueColor,
   CulpritStep,
   GameSettings,
+  HELI_CONFIG,
   HeliId,
   HeliState,
   IntersectionCoord,
@@ -86,14 +87,18 @@ export function getClueColorForRound(round: number): ClueColor {
   return 'blue';
 }
 
+export function getHeliDisplayName(id: HeliId): string {
+  return HELI_CONFIG[id]?.label ?? id;
+}
+
 export function getClueColorLabel(color: ClueColor): string {
   switch (color) {
     case 'yellow':
-      return '黄色痕跡';
+      return '黄色い痕跡';
     case 'red':
-      return '赤色痕跡';
+      return '赤い痕跡';
     case 'blue':
-      return '青色痕跡';
+      return '青い痕跡';
   }
 }
 
@@ -237,10 +242,6 @@ export function evaluateSearch(
   return { result: 'EMPTY' };
 }
 
-export function isNearMiss(searchTarget: BuildingPos, culpritPos: BuildingPos): boolean {
-  return manhattanBuildings(searchTarget, culpritPos) === 1;
-}
-
 function makeLog(
   round: number,
   text: string,
@@ -311,10 +312,14 @@ export function applyPoliceSetup(
 
   const logs = [
     ...state.logs,
-    makeLog(0, `${heliId} が交差点 ${formatIntersectionLabel(pos.row, pos.col)} に展開。`, 'info'),
+    makeLog(
+      0,
+      `${getHeliDisplayName(heliId)}を交差点 ${formatIntersectionLabel(pos.row, pos.col)} に配置しました。`,
+      'info',
+    ),
   ];
   if (allPlaced) {
-    logs.push(makeLog(1, 'Round 1 開始 — 犯人が潜伏先を選択しています。', 'info', '-r1'));
+    logs.push(makeLog(1, '第1ラウンド開始 — 犯人が潜伏先を選んでいます。', 'info', '-r1'));
   }
 
   return {
@@ -337,10 +342,10 @@ export function applyCulpritMoved(state: PublicGameState, round: number): Public
   };
   const label =
     round === 1
-      ? `R${round}: 犯人が都市のどこかに潜伏しました（黄色痕跡）。`
+      ? `第${round}ラウンド：犯人が街のどこかに潜伏しました（黄色い痕跡）。`
       : round === 6
-        ? `R${round}: 犯人が移動しました（赤色痕跡）。`
-        : `R${round}: 犯人が隣接ビルへ移動しました。`;
+        ? `第${round}ラウンド：犯人が移動しました（赤い痕跡が残るターン）。`
+        : `第${round}ラウンド：犯人が隣接ビルへ移動しました。`;
 
   return {
     ...state,
@@ -366,7 +371,7 @@ export function applyCulpritTrapped(
     pendingSearch: null,
     logs: [
       ...state.logs,
-      makeLog(round, `R${round}: 犯人は包囲され移動不能！警察の勝利！`, 'success'),
+      makeLog(round, `第${round}ラウンド：犯人は包囲され動けません！警察の勝利！`, 'success'),
     ],
   };
 }
@@ -397,7 +402,7 @@ function advanceAfterPoliceAction(
       winReason: 'ESCAPED',
       logs: [
         ...logs,
-        makeLog(MAX_ROUNDS, 'Round 11 終了！犯人が逃げ切りました！', 'alert', '-esc'),
+        makeLog(MAX_ROUNDS, '第11ラウンド終了！犯人が逃げ切りました！', 'alert', '-esc'),
       ],
     };
   }
@@ -410,7 +415,7 @@ function advanceAfterPoliceAction(
     round: nextRound,
     logs: [
       ...logs,
-      makeLog(nextRound, `Round ${nextRound} 開始 — 犯人の移動フェーズ。`, 'info', `-r${nextRound}`),
+      makeLog(nextRound, `第${nextRound}ラウンド開始 — 犯人の移動フェーズです。`, 'info', `-r${nextRound}`),
     ],
   };
 }
@@ -446,7 +451,7 @@ export function applyPoliceMove(
     ...state.logs,
     makeLog(
       state.round,
-      `${heliId} が ${formatIntersectionLabel(to.row, to.col)} へ移動。`,
+      `${getHeliDisplayName(heliId)}が交差点 ${formatIntersectionLabel(to.row, to.col)} へ移動。`,
       'info',
     ),
   ];
@@ -476,6 +481,17 @@ export function applySearchResult(
   if (state.phase !== 'POLICE_TURN') return state;
   const heli = state.helis[params.heliId];
   if (!heli.pos || heli.actedThisRound) return state;
+
+  const validTargets = getValidHeliSearches(params.heliId, state.helis);
+  if (
+    !validTargets.some(
+      (b) => b.row === params.target.row && b.col === params.target.col,
+    )
+  ) {
+    return state;
+  }
+
+  const heliName = getHeliDisplayName(params.heliId);
 
   const nextHelis: Record<HeliId, HeliState> = {
     ...state.helis,
@@ -509,7 +525,7 @@ export function applySearchResult(
         ...state.logs,
         makeLog(
           params.round,
-          `${params.heliId} が ${bLabel} で犯人を発見！現行犯逮捕！`,
+          `${heliName}がビル ${bLabel} で犯人を発見！現行犯逮捕！`,
           'success',
         ),
       ],
@@ -545,11 +561,13 @@ export function applySearchResult(
       );
     }
     const roundSuffix =
-      params.clueRound !== undefined ? `（R${params.clueRound}）` : '';
+      params.clueRound !== undefined ? `（第${params.clueRound}ラウンド）` : '';
     logs.push(
       makeLog(
         params.round,
-        `${params.heliId} が ${bLabel} で${getClueColorLabel(params.clueColor)}${roundSuffix}を発見！`,
+        already
+          ? `${heliName}がビル ${bLabel} の${getClueColorLabel(params.clueColor)}${roundSuffix}を再確認しました。`
+          : `${heliName}がビル ${bLabel} で${getClueColorLabel(params.clueColor)}${roundSuffix}を発見！`,
         'clue',
       ),
     );
@@ -562,7 +580,7 @@ export function applySearchResult(
         lastSearchedRound: params.round,
       },
     ];
-    logs.push(makeLog(params.round, `${params.heliId} が ${bLabel} を捜索 → 異常なし。`, 'empty'));
+    logs.push(makeLog(params.round, `${heliName}がビル ${bLabel} を捜索 → 異常なし。`, 'empty'));
   }
 
   return advanceAfterPoliceAction(

@@ -11,16 +11,64 @@
     background-color: #070b14;
     color: #f1f5f9;
     font-family:
-      'Inter',
       'Hiragino Sans',
       'Hiragino Kaku Gothic ProN',
       'Noto Sans JP',
+      'Yu Gothic',
       system-ui,
       -apple-system,
       sans-serif;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+/* スイッチ等のゲーム機風・軽量コンソールUI（blurを使わず高レスポンス＆低発熱） */
+.console-panel {
+  background: linear-gradient(180deg, #111c34 0%, #0a1122 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.16),
+    0 8px 20px rgba(2, 6, 20, 0.55);
+}
+
+.console-panel-crimson {
+  background: linear-gradient(180deg, #211223 0%, #120a17 100%);
+  border: 1px solid rgba(251, 113, 133, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 205, 211, 0.14),
+    0 8px 20px rgba(10, 4, 14, 0.55);
+}
+
+.console-subcard {
+  background: linear-gradient(180deg, #0c1427 0%, #070d1b 100%);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 18, 0.7);
+}
+
+.btn-console {
+  box-shadow:
+    0 3px 0 rgba(2, 6, 20, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    transform 90ms ease,
+    box-shadow 90ms ease,
+    filter 140ms ease;
+}
+
+.btn-console:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.btn-console:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 rgba(2, 6, 20, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+.btn-console:disabled {
+  box-shadow: none;
 }
 
 @keyframes spin-rotor {
@@ -73,15 +121,15 @@
   0%,
   100% {
     box-shadow:
-      0 0 40px rgba(244, 63, 94, 0.7),
-      inset 0 0 60px rgba(244, 63, 94, 0.35);
-    border-color: rgba(244, 63, 94, 0.8);
+      0 0 28px rgba(244, 63, 94, 0.7),
+      inset 0 0 36px rgba(244, 63, 94, 0.3);
+    border-color: rgba(244, 63, 94, 0.85);
   }
   50% {
     box-shadow:
-      0 0 40px rgba(6, 182, 212, 0.7),
-      inset 0 0 60px rgba(6, 182, 212, 0.35);
-    border-color: rgba(6, 182, 212, 0.8);
+      0 0 28px rgba(6, 182, 212, 0.7),
+      inset 0 0 36px rgba(6, 182, 212, 0.3);
+    border-color: rgba(6, 182, 212, 0.85);
   }
 }
 
@@ -98,26 +146,26 @@
 @keyframes cutin-in {
   0% {
     opacity: 0;
-    transform: scale(0.9) translateY(8px);
+    transform: scale(0.92) translateY(8px);
   }
-  18% {
+  16% {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
-  85% {
+  84% {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
   100% {
     opacity: 0;
-    transform: scale(1.03) translateY(-4px);
+    transform: scale(1.02) translateY(-4px);
   }
 }
 
 .animate-rotor {
   transform-box: fill-box;
   transform-origin: center;
-  animation: spin-rotor 0.45s linear infinite;
+  animation: spin-rotor 0.48s linear infinite;
 }
 
 .animate-radar-sweep {
@@ -143,7 +191,18 @@
 }
 
 .animate-cutin {
-  animation: cutin-in 1.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: cutin-in 1.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rotor,
+  .animate-radar-sweep,
+  .animate-ping-ripple,
+  .animate-scan-beam,
+  .animate-patlite,
+  .animate-pulse-glow {
+    animation: none;
+  }
 }
 
 .no-scrollbar::-webkit-scrollbar {

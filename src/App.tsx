@@ -41,6 +41,7 @@ import {
   createInitialPublicState,
   evaluateSearch,
   getClueColorForRound,
+  getHeliDisplayName,
   getNextSetupHeli,
   getValidCulpritMoves,
   getValidHeliMoves,
@@ -75,6 +76,32 @@ function getInitialRoomParam(): string {
     return (params.get('room') ?? '').trim().toUpperCase().slice(0, 4);
   } catch {
     return '';
+  }
+}
+
+function clearSavedCulpritHistory(code: string): void {
+  if (!code) return;
+  try {
+    sessionStorage.removeItem(`citychase_culprit_${code}`);
+  } catch {
+    // ignore
+  }
+}
+
+function getConnectionTitleJa(status: ConnectionStatus): string {
+  switch (status) {
+    case 'connected':
+      return '通信状態：接続完了';
+    case 'connecting':
+      return '通信状態：接続中';
+    case 'reconnecting':
+      return '通信状態：再接続中';
+    case 'disconnected':
+      return '通信状態：切断';
+    case 'error':
+      return '通信状態：エラー';
+    default:
+      return '通信状態：待機中';
   }
 }
 
@@ -136,7 +163,7 @@ export default function App() {
   const [showStampMenu, setShowStampMenu] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(() => sound.isMuted());
 
-  // 最新状態参照用Ref（P2Pコールバック内から安全に参照するため）
+  // 最新状態参照用Ref（P2Pコールバックや非同期タイマー内から安全に参照するため）
   const publicStateRef = useRef<PublicGameState | null>(null);
   const culpritHistoryRef = useRef<CulpritStep[]>([]);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>(lobbyPlayers);
@@ -158,7 +185,7 @@ export default function App() {
       setCutin({ id, title, subtitle, tone });
       window.setTimeout(() => {
         setCutin((curr) => (curr?.id === id ? null : curr));
-      }, 1900);
+      }, 1850);
     },
     [],
   );
@@ -217,10 +244,9 @@ export default function App() {
     }
   }, [playMode, roomCode, viewerRole, culpritHistory]);
 
-  // 検索結果のアニメーション＆状態反映
+  // 検索結果のアニメーション＆状態反映（関数型更新により連続操作時の状態上書きを防止）
   const commitSearchResult = useCallback(
     (
-      prevState: PublicGameState,
       params: {
         heliId: HeliId;
         target: BuildingPos;
@@ -230,6 +256,7 @@ export default function App() {
         clueRound?: number;
         fullHistory?: CulpritStep[];
       },
+      onCommitted?: (nextState: PublicGameState) => void,
     ) => {
       setScanTarget({
         row: params.target.row,
@@ -240,30 +267,54 @@ export default function App() {
 
       window.setTimeout(() => {
         setScanTarget(null);
-        const next = applySearchResult(prevState, params);
-        setPublicState(next);
+        let committedNext: PublicGameState | null = null;
+        let alreadyDiscovered = false;
+
+        setPublicState((curr) => {
+          if (!curr) return curr;
+          alreadyDiscovered = curr.discoveredClues.some(
+            (c) => c.row === params.target.row && c.col === params.target.col,
+          );
+          const next = applySearchResult(curr, params);
+          committedNext = next;
+          return next;
+        });
+
+        const heliName = getHeliDisplayName(params.heliId);
 
         if (params.result === 'ARREST') {
           sound.playArrest();
-          triggerCutin('ARRESTED!', `${params.heliId} が犯人を逮捕！`, 'arrest');
+          triggerCutin('現行犯逮捕！', `${heliName}が犯人を確保しました！`, 'arrest');
         } else if (params.result === 'CLUE') {
           sound.playClueFound();
           const colorJa =
             params.clueColor === 'yellow'
-              ? '黄色痕跡'
+              ? '黄色い痕跡'
               : params.clueColor === 'red'
-                ? '赤色痕跡'
-                : '青色痕跡';
-          triggerCutin('CLUE FOUND', `${colorJa} を発見！`, 'clue');
+                ? '赤い痕跡'
+                : '青い痕跡';
+          if (alreadyDiscovered) {
+            triggerCutin('痕跡を再確認', `${colorJa}（発見済みの場所）`, 'police');
+          } else {
+            triggerCutin('手がかり発見！', `${colorJa}を見つけました！`, 'clue');
+          }
         } else {
           sound.playEmpty();
         }
 
-        if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED') {
-          sound.playEscape();
-          triggerCutin('ESCAPED!', '犯人が11ラウンド逃げ切りました！', 'culprit');
-        } else if (next.phase === 'CULPRIT_TURN' && next.round >= 9 && next.round !== prevState.round) {
-          sound.playLateRoundAlert();
+        if (committedNext) {
+          const nextState: PublicGameState = committedNext;
+          if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
+            sound.playEscape();
+            triggerCutin('逃走成功！', '犯人が11ラウンド逃げ切りました！', 'culprit');
+          } else if (
+            nextState.phase === 'CULPRIT_TURN' &&
+            nextState.round >= 9 &&
+            nextState.round !== params.round
+          ) {
+            sound.playLateRoundAlert();
+          }
+          onCommitted?.(nextState);
         }
       }, 480);
     },
@@ -327,13 +378,14 @@ export default function App() {
         }
 
         case 'GAME_START': {
+          clearSavedCulpritHistory(roomCodeRef.current);
           setLobbyPlayers(msg.players);
           setPublicState(msg.publicState);
           setCulpritHistory([]);
           setNotes({});
           setPreview(null);
           setReplayFrameIndex(0);
-          triggerCutin('OPERATION START', '警察ヘリの初期配置を開始します', 'police');
+          triggerCutin('捜査開始！', '警察ヘリ3機の初期配置を行います', 'police');
           break;
         }
 
@@ -346,7 +398,13 @@ export default function App() {
                 `citychase_culprit_${roomCodeRef.current}`,
               );
               if (saved) {
-                setCulpritHistory(JSON.parse(saved) as CulpritStep[]);
+                const parsed = JSON.parse(saved) as CulpritStep[];
+                if (
+                  Array.isArray(parsed) &&
+                  parsed.length <= msg.publicState.round
+                ) {
+                  setCulpritHistory(parsed);
+                }
               }
             } catch {
               // ignore
@@ -356,6 +414,7 @@ export default function App() {
         }
 
         case 'RETURN_TO_LOBBY': {
+          clearSavedCulpritHistory(roomCodeRef.current);
           setPublicState(null);
           setCulpritHistory([]);
           setPreview(null);
@@ -372,7 +431,7 @@ export default function App() {
             p2p.broadcast(msg, fromPlayerId);
           }
           if (next.phase === 'CULPRIT_TURN') {
-            triggerCutin('ROUND 1', '犯人が最初の潜伏先を選択します', 'culprit');
+            triggerCutin('第1ラウンド', '犯人が最初の潜伏先を選んでいます', 'culprit');
           }
           break;
         }
@@ -386,7 +445,7 @@ export default function App() {
             p2p.broadcast(msg, fromPlayerId);
           }
           if (msg.round === 6) {
-            triggerCutin('ROUND 6', '犯人が赤色痕跡を残して移動！', 'alert');
+            triggerCutin('第6ラウンド', '犯人が赤い痕跡を残して移動しました！', 'alert');
           }
           break;
         }
@@ -396,7 +455,7 @@ export default function App() {
           const next = applyCulpritTrapped(state, msg.round, msg.fullHistory);
           setPublicState(next);
           sound.playArrest();
-          triggerCutin('SURROUNDED!', '犯人は包囲され移動不能！', 'arrest');
+          triggerCutin('完全包囲！', '犯人は動けず逮捕されました！', 'arrest');
           if (hostNow && p2p) {
             p2p.broadcast(msg, fromPlayerId);
           }
@@ -411,7 +470,6 @@ export default function App() {
           if (hostNow && p2p) {
             p2p.broadcast(msg, fromPlayerId);
           }
-          // 11R終了かつ自分が犯人なら全軌跡を送信
           const amCulprit =
             players.find((p) => p.id === myPlayerId)?.role === 'culprit';
           if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED' && amCulprit) {
@@ -433,7 +491,6 @@ export default function App() {
           if (!state || state.phase !== 'POLICE_TURN') return;
           const myRole = players.find((p) => p.id === myPlayerId)?.role;
           if (myRole === 'culprit') {
-            // 犯人クライアントがローカル履歴で判定
             const ev = evaluateSearch(
               { row: msg.row, col: msg.col },
               culpritHistoryRef.current,
@@ -451,22 +508,42 @@ export default function App() {
               fullHistory:
                 ev.result === 'ARREST' ? culpritHistoryRef.current : undefined,
             };
-            commitSearchResult(state, {
-              heliId: msg.heliId,
-              target: { row: msg.row, col: msg.col },
-              round: msg.round,
-              result: ev.result,
-              clueColor: ev.clueColor,
-              clueRound: ev.clueRound,
-              fullHistory: resultMsg.fullHistory,
-            });
+            commitSearchResult(
+              {
+                heliId: msg.heliId,
+                target: { row: msg.row, col: msg.col },
+                round: msg.round,
+                result: ev.result,
+                clueColor: ev.clueColor,
+                clueRound: ev.clueRound,
+                fullHistory: resultMsg.fullHistory,
+              },
+              (nextState) => {
+                if (
+                  nextState.phase === 'GAME_OVER' &&
+                  nextState.winReason === 'ESCAPED'
+                ) {
+                  const escapedMsg: P2PMessage = {
+                    type: 'CULPRIT_ESCAPED',
+                    fullHistory: culpritHistoryRef.current,
+                  };
+                  setPublicState((curr) =>
+                    curr ? applyCulpritEscaped(curr, culpritHistoryRef.current) : curr,
+                  );
+                  if (hostNow) {
+                    p2p?.broadcast(escapedMsg);
+                  } else {
+                    p2p?.sendToHost(escapedMsg);
+                  }
+                }
+              },
+            );
             if (hostNow && p2p) {
               p2p.broadcast(resultMsg);
             } else {
               p2p?.sendToHost(resultMsg);
             }
           } else if (hostNow && p2p) {
-            // ホストは警察である場合、犯人ゲストへ転送
             p2p.sendToCulprit(players, msg);
           }
           break;
@@ -477,46 +554,38 @@ export default function App() {
           if (hostNow && p2p) {
             p2p.broadcast(msg, fromPlayerId);
           }
-          commitSearchResult(state, {
-            heliId: msg.heliId,
-            target: { row: msg.row, col: msg.col },
-            round: msg.round,
-            result: msg.result,
-            clueColor: msg.clueColor,
-            clueRound: msg.clueRound,
-            fullHistory: msg.fullHistory,
-          });
-          // 11R終了時かつ自分が犯人なら軌跡を確定送信
           const myRole = players.find((p) => p.id === myPlayerId)?.role;
-          const predictedNext = applySearchResult(state, {
-            heliId: msg.heliId,
-            target: { row: msg.row, col: msg.col },
-            round: msg.round,
-            result: msg.result,
-            clueColor: msg.clueColor,
-            clueRound: msg.clueRound,
-            fullHistory: msg.fullHistory,
-          });
-          if (
-            predictedNext.phase === 'GAME_OVER' &&
-            predictedNext.winReason === 'ESCAPED' &&
-            myRole === 'culprit'
-          ) {
-            window.setTimeout(() => {
-              const escapedMsg: P2PMessage = {
-                type: 'CULPRIT_ESCAPED',
-                fullHistory: culpritHistoryRef.current,
-              };
-              setPublicState((curr) =>
-                curr ? applyCulpritEscaped(curr, culpritHistoryRef.current) : curr,
-              );
-              if (hostNow) {
-                p2p?.broadcast(escapedMsg);
-              } else {
-                p2p?.sendToHost(escapedMsg);
+          commitSearchResult(
+            {
+              heliId: msg.heliId,
+              target: { row: msg.row, col: msg.col },
+              round: msg.round,
+              result: msg.result,
+              clueColor: msg.clueColor,
+              clueRound: msg.clueRound,
+              fullHistory: msg.fullHistory,
+            },
+            (nextState) => {
+              if (
+                nextState.phase === 'GAME_OVER' &&
+                nextState.winReason === 'ESCAPED' &&
+                myRole === 'culprit'
+              ) {
+                const escapedMsg: P2PMessage = {
+                  type: 'CULPRIT_ESCAPED',
+                  fullHistory: culpritHistoryRef.current,
+                };
+                setPublicState((curr) =>
+                  curr ? applyCulpritEscaped(curr, culpritHistoryRef.current) : curr,
+                );
+                if (hostNow) {
+                  p2p?.broadcast(escapedMsg);
+                } else {
+                  p2p?.sendToHost(escapedMsg);
+                }
               }
-            }, 520);
-          }
+            },
+          );
           break;
         }
 
@@ -634,6 +703,7 @@ export default function App() {
   };
 
   const handleLeaveOnlineRoom = () => {
+    clearSavedCulpritHistory(roomCode);
     p2pRef.current?.cleanup();
     setRoomCode('');
     setIsHost(false);
@@ -695,6 +765,7 @@ export default function App() {
   // ゲーム開始
   const startNewGame = useCallback(
     (customPlayers?: LobbyPlayer[], customSettings?: GameSettings) => {
+      clearSavedCulpritHistory(roomCode);
       const activeSettings = customSettings ?? settings;
       const seed = Math.floor(Math.random() * 1_000_000) + 1;
       const init = createInitialPublicState(seed, activeSettings);
@@ -715,7 +786,7 @@ export default function App() {
           publicState: init,
           players: activePlayers,
         });
-        triggerCutin('OPERATION START', '警察ヘリの初期配置を開始します', 'police');
+        triggerCutin('捜査開始！', '警察ヘリ3機の初期配置を行います', 'police');
       } else if (playMode === 'offline') {
         setPublicState(init);
         setOfflineActiveRole('police');
@@ -726,15 +797,15 @@ export default function App() {
       } else {
         setPublicState(init);
         triggerCutin(
-          'MISSION START',
+          activeSettings.humanSide === 'culprit' ? '逃走開始！' : '捜査開始！',
           activeSettings.humanSide === 'culprit'
-            ? 'あなたは犯人です。警察ヘリの展開を待っています'
+            ? 'あなたは犯人です。警察ヘリの配置を待っています'
             : '警察ヘリ3機を交差点に配置してください',
           activeSettings.humanSide === 'culprit' ? 'culprit' : 'police',
         );
       }
     },
-    [lobbyPlayers, playMode, settings, triggerCutin],
+    [lobbyPlayers, playMode, roomCode, settings, triggerCutin],
   );
 
   // 未行動ヘリの自動選択
@@ -753,7 +824,7 @@ export default function App() {
     }
   }, [publicState, viewerRole, myHelis, playMode, selectedHeliId]);
 
-  // 犯人包囲詰み自動判定（人間が犯人またはオフライン時）
+  // 犯人包囲詰み自動判定
   useEffect(() => {
     if (!publicState || publicState.phase !== 'CULPRIT_TURN') return;
     const humanIsCulprit =
@@ -767,7 +838,7 @@ export default function App() {
       setPublicState(next);
       setPrivacyCover(null);
       sound.playArrest();
-      triggerCutin('SURROUNDED!', '移動可能なビルがなく包囲されました！', 'arrest');
+      triggerCutin('完全包囲！', '移動できるビルがなく包囲されました！', 'arrest');
       if (playMode === 'online') {
         const msg: P2PMessage = {
           type: 'CULPRIT_TRAPPED',
@@ -801,7 +872,7 @@ export default function App() {
         sound.playHeliMove();
         setPublicState(next);
         if (next.phase === 'CULPRIT_TURN') {
-          triggerCutin('ROUND 1', '潜伏するビルを選択してください', 'culprit');
+          triggerCutin('第1ラウンド', '潜伏するビルを1棟えらんでください', 'culprit');
         }
       }, 480);
       return () => window.clearTimeout(timer);
@@ -810,11 +881,12 @@ export default function App() {
     // CPU犯人の移動
     if (publicState.phase === 'CULPRIT_TURN' && humanSide === 'police') {
       const timer = window.setTimeout(() => {
+        if (culpritHistory.length >= publicState.round) return;
         if (isCulpritTrapped(publicState.round, culpritHistory)) {
           const next = applyCulpritTrapped(publicState, publicState.round, culpritHistory);
           setPublicState(next);
           sound.playArrest();
-          triggerCutin('SURROUNDED!', '犯人は包囲され移動不能！', 'arrest');
+          triggerCutin('完全包囲！', '犯人は包囲され動けません！', 'arrest');
           return;
         }
         const nextPos = chooseCpuCulpritMove(
@@ -829,12 +901,14 @@ export default function App() {
           col: nextPos.col,
           color: getClueColorForRound(publicState.round),
         };
-        setCulpritHistory((prev) => [...prev, step]);
+        setCulpritHistory((prev) =>
+          prev.length >= publicState.round ? prev : [...prev, step],
+        );
         const next = applyCulpritMoved(publicState, publicState.round);
         sound.playCulpritHide();
         setPublicState(next);
         if (publicState.round === 6) {
-          triggerCutin('ROUND 6', '犯人が赤色痕跡を残して移動！', 'alert');
+          triggerCutin('第6ラウンド', '犯人が赤い痕跡を残して移動しました！', 'alert');
         }
       }, 650);
       return () => window.clearTimeout(timer);
@@ -854,7 +928,7 @@ export default function App() {
           if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED') {
             setPublicState(applyCulpritEscaped(next, culpritHistory));
             sound.playEscape();
-            triggerCutin('ESCAPED!', '11ラウンド逃げ切りに成功！', 'culprit');
+            triggerCutin('逃走成功！', '11ラウンド逃げ切りに成功しました！', 'culprit');
           }
         } else {
           const ev = evaluateSearch(
@@ -862,32 +936,24 @@ export default function App() {
             culpritHistory,
             publicState.settings.beginnerMode,
           );
-          commitSearchResult(publicState, {
-            heliId: activeHeli,
-            target: decision.target,
-            round: publicState.round,
-            result: ev.result,
-            clueColor: ev.clueColor,
-            clueRound: ev.clueRound,
-            fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
-          });
-          // もし11R最後の捜索で空振り/痕跡→ESCAPEDなら履歴を確定反映
-          const predicted = applySearchResult(publicState, {
-            heliId: activeHeli,
-            target: decision.target,
-            round: publicState.round,
-            result: ev.result,
-            clueColor: ev.clueColor,
-            clueRound: ev.clueRound,
-            fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
-          });
-          if (predicted.phase === 'GAME_OVER' && predicted.winReason === 'ESCAPED') {
-            window.setTimeout(() => {
-              setPublicState((curr) =>
-                curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
-              );
-            }, 520);
-          }
+          commitSearchResult(
+            {
+              heliId: activeHeli,
+              target: decision.target,
+              round: publicState.round,
+              result: ev.result,
+              clueColor: ev.clueColor,
+              clueRound: ev.clueRound,
+              fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
+            },
+            (nextState) => {
+              if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
+                setPublicState((curr) =>
+                  curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
+                );
+              }
+            },
+          );
         }
       }, 720);
       return () => window.clearTimeout(timer);
@@ -932,7 +998,16 @@ export default function App() {
       return true;
     }
     return false;
-  }, [publicState, scanTarget, privacyCover, viewerRole, playMode, setupHeliId, myHelis, selectedHeliId]);
+  }, [
+    publicState,
+    scanTarget,
+    privacyCover,
+    viewerRole,
+    playMode,
+    setupHeliId,
+    myHelis,
+    selectedHeliId,
+  ]);
 
   const validSetupPositions = useMemo(() => {
     if (!publicState || publicState.phase !== 'POLICE_SETUP') return [];
@@ -985,16 +1060,18 @@ export default function App() {
             setOfflineActiveRole('culprit');
             setPrivacyCover({
               role: 'culprit',
-              subtitle: '警察の初期配置が完了しました。Round 1 の潜伏先を選びます。',
+              subtitle: '警察の初期配置が終わりました。第1ラウンドの潜伏先をえらびます。',
             });
           } else {
-            triggerCutin('ROUND 1', '犯人が最初の潜伏先を選択中...', 'culprit');
+            triggerCutin('第1ラウンド', '犯人が最初の潜伏先を選んでいます…', 'culprit');
           }
         }
         return;
       }
 
       if (targetPreview.kind === 'CULPRIT_MOVE') {
+        // 1ラウンド1件の不変条件ガード
+        if (culpritHistory.length >= publicState.round) return;
         const step: CulpritStep = {
           round: publicState.round,
           row: targetPreview.pos.row,
@@ -1018,7 +1095,7 @@ export default function App() {
           setOfflineActiveRole('police');
           setPrivacyCover({
             role: 'police',
-            subtitle: `犯人が Round ${publicState.round} の移動を完了しました。警察の捜査フェーズです。`,
+            subtitle: `犯人が第${publicState.round}ラウンドの移動を終えました。警察の捜査フェーズです。`,
           });
         }
         return;
@@ -1043,12 +1120,12 @@ export default function App() {
           if (next.phase === 'GAME_OVER' && next.winReason === 'ESCAPED') {
             setPublicState(applyCulpritEscaped(next, culpritHistory));
             sound.playEscape();
-            triggerCutin('ESCAPED!', '犯人が11ラウンド逃げ切りました！', 'culprit');
+            triggerCutin('逃走成功！', '犯人が11ラウンド逃げ切りました！', 'culprit');
           } else if (playMode === 'offline' && next.phase === 'CULPRIT_TURN') {
             setOfflineActiveRole('culprit');
             setPrivacyCover({
               role: 'culprit',
-              subtitle: `警察の全ヘリが行動完了。Round ${next.round} の移動先を選択します。`,
+              subtitle: `警察のすべてのヘリが行動完了しました。第${next.round}ラウンドの移動先をえらびます。`,
             });
           }
         }
@@ -1081,39 +1158,34 @@ export default function App() {
             culpritHistory,
             publicState.settings.beginnerMode,
           );
-          commitSearchResult(publicState, {
-            heliId: targetPreview.heliId,
-            target: targetPreview.target,
-            round: publicState.round,
-            result: ev.result,
-            clueColor: ev.clueColor,
-            clueRound: ev.clueRound,
-            fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
-          });
-          const predicted = applySearchResult(publicState, {
-            heliId: targetPreview.heliId,
-            target: targetPreview.target,
-            round: publicState.round,
-            result: ev.result,
-            clueColor: ev.clueColor,
-            clueRound: ev.clueRound,
-            fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
-          });
-          if (predicted.phase === 'GAME_OVER' && predicted.winReason === 'ESCAPED') {
-            window.setTimeout(() => {
-              setPublicState((curr) =>
-                curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
-              );
-            }, 520);
-          } else if (playMode === 'offline' && predicted.phase === 'CULPRIT_TURN') {
-            window.setTimeout(() => {
-              setOfflineActiveRole('culprit');
-              setPrivacyCover({
-                role: 'culprit',
-                subtitle: `警察の捜査が終了しました。Round ${predicted.round} の移動先を選択します。`,
-              });
-            }, 680);
-          }
+          commitSearchResult(
+            {
+              heliId: targetPreview.heliId,
+              target: targetPreview.target,
+              round: publicState.round,
+              result: ev.result,
+              clueColor: ev.clueColor,
+              clueRound: ev.clueRound,
+              fullHistory: ev.result === 'ARREST' ? culpritHistory : undefined,
+            },
+            (nextState) => {
+              if (nextState.phase === 'GAME_OVER' && nextState.winReason === 'ESCAPED') {
+                setPublicState((curr) =>
+                  curr ? applyCulpritEscaped(curr, culpritHistory) : curr,
+                );
+              } else if (playMode === 'offline' && nextState.phase === 'CULPRIT_TURN') {
+                // オフライン時は最後の捜索結果や痕跡発見を確認してから画面隠しカバーを出す
+                const delayMs = ev.result === 'CLUE' ? 1400 : 750;
+                window.setTimeout(() => {
+                  setOfflineActiveRole('culprit');
+                  setPrivacyCover({
+                    role: 'culprit',
+                    subtitle: `警察の捜査が終了しました。第${nextState.round}ラウンドの移動先をえらびます。`,
+                  });
+                }, delayMs);
+              }
+            },
+          );
         }
       }
     },
@@ -1289,7 +1361,6 @@ export default function App() {
       if (!swapRoles) {
         startNewGame(lobbyPlayers, settings);
       } else {
-        // 犯人と警察の1人を交代
         const culprit = lobbyPlayers.find((p) => p.role === 'culprit');
         const policeList = lobbyPlayers.filter((p) => p.role === 'police');
         const nextCulpritTarget = policeList[0];
@@ -1311,6 +1382,7 @@ export default function App() {
   };
 
   const handleBackToLobby = () => {
+    clearSavedCulpritHistory(roomCode);
     if (playMode === 'online') {
       if (isHost) {
         p2pRef.current?.broadcast({ type: 'RETURN_TO_LOBBY' });
@@ -1371,47 +1443,47 @@ export default function App() {
     publicState.phase !== 'GAME_OVER' && !canInteract && !privacyCover;
 
   const phaseLabel = (() => {
-    if (publicState.phase === 'GAME_OVER') return 'GAME OVER / REPLAY';
+    if (publicState.phase === 'GAME_OVER') return '試合終了・ふりかえり';
     if (publicState.phase === 'POLICE_SETUP') return '警察 初期配置';
-    if (publicState.phase === 'CULPRIT_TURN') return '犯人フェーズ';
-    return '警察フェーズ';
+    if (publicState.phase === 'CULPRIT_TURN') return '犯人のターン';
+    return '警察のターン';
   })();
 
   const culpritCurrentPos =
     culpritHistory.length > 0 ? culpritHistory[culpritHistory.length - 1] : null;
 
   return (
-    <div className="h-[100dvh] w-screen overflow-hidden select-none touch-none bg-[#070B14] text-slate-100 flex flex-col lg:flex-row relative">
-      {/* モバイル上部ヘッダー（lg以上では右ペイン内に統合して盤面を最大化） */}
-      <header className="lg:hidden h-12 shrink-0 px-3 bg-slate-900/85 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2 relative overflow-hidden">
+    <div className="h-[100dvh] w-screen overflow-hidden select-none touch-none bg-[#060A13] text-slate-100 flex flex-col lg:flex-row relative">
+      {/* モバイル上部ヘッダー */}
+      <header className="lg:hidden h-12 shrink-0 px-3 console-panel border-x-0 border-t-0 flex items-center justify-between gap-2 relative overflow-hidden">
         {isOpponentThinking && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-slate-800 overflow-hidden">
             <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-radar-sweep" />
           </div>
         )}
 
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-white/10 font-mono text-xs font-black text-white shrink-0">
-            R {publicState.round}/{MAX_ROUNDS}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="px-2 py-0.5 rounded-md console-subcard text-xs font-black text-white shrink-0">
+            第{publicState.round} / {MAX_ROUNDS}回
           </span>
           <span
             className={`px-2 py-0.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 shrink-0 ${
               viewerRole === 'police'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
-                : 'bg-rose-500/20 text-rose-300 border border-rose-400/30'
+                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/35'
+                : 'bg-rose-500/20 text-rose-300 border border-rose-400/35'
             }`}
           >
             {viewerRole === 'police' ? <Shield className="w-3 h-3" /> : <UserX className="w-3 h-3" />}
             {viewerRole === 'police' ? '警察' : '犯人'}
           </span>
-          <span className="text-[11px] text-slate-300 truncate">{phaseLabel}</span>
+          <span className="text-[11px] text-slate-200 font-semibold truncate">{phaseLabel}</span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
           {playMode === 'online' && (
             <span
-              className="p-1.5 rounded-lg bg-slate-800/80 text-xs"
-              title={`接続: ${connectionStatus}`}
+              className="p-1.5 rounded-lg bg-slate-800 text-xs"
+              title={getConnectionTitleJa(connectionStatus)}
             >
               {connectionStatus === 'connected' ? (
                 <Wifi className="w-3.5 h-3.5 text-emerald-400" />
@@ -1424,8 +1496,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowStampMenu((v) => !v)}
-              className="p-1.5 rounded-lg bg-slate-800/80 border border-white/10 text-slate-200"
-              aria-label="クイックスタンプ"
+              className="p-1.5 rounded-lg bg-slate-800 border border-slate-600/60 text-slate-200"
+              aria-label="スタンプを送る"
             >
               <MessageSquare className="w-3.5 h-3.5 text-cyan-300" />
             </button>
@@ -1433,24 +1505,28 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowLogDrawer(true)}
-            className="p-1.5 rounded-lg bg-slate-800/80 border border-white/10 text-slate-200"
-            aria-label="捜査ログ"
+            className="p-1.5 rounded-lg bg-slate-800 border border-slate-600/60 text-slate-200"
+            aria-label="捜査記録"
           >
             <History className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setMuted(sound.toggleMute())}
-            className="p-1.5 rounded-lg bg-slate-800/80 border border-white/10 text-slate-200"
-            aria-label="ミュート切替"
+            className="p-1.5 rounded-lg bg-slate-800 border border-slate-600/60 text-slate-200"
+            aria-label="音のオンオフ"
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5 text-cyan-400" />}
+            {muted ? (
+              <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-cyan-300" />
+            )}
           </button>
           <button
             type="button"
             onClick={() => setShowRulesModal(true)}
-            className="p-1.5 rounded-lg bg-slate-800/80 border border-white/10 text-slate-200"
-            aria-label="ルール"
+            className="p-1.5 rounded-lg bg-slate-800 border border-slate-600/60 text-slate-200"
+            aria-label="あそび方"
           >
             <BookOpen className="w-3.5 h-3.5" />
           </button>
@@ -1458,7 +1534,7 @@ export default function App() {
       </header>
 
       {/* メイン盤面エリア（常に1画面内に正方形でフィット） */}
-      <main className="flex-1 min-h-0 min-w-0 p-2 sm:p-3 lg:p-5 flex items-center justify-center relative">
+      <main className="flex-1 min-h-0 min-w-0 p-2 sm:p-3 lg:p-4 flex items-center justify-center relative">
         <div className="w-full h-full flex items-center justify-center">
           <div className="aspect-square max-h-full max-w-full w-full h-full flex items-center justify-center">
             <GameBoard
@@ -1500,16 +1576,16 @@ export default function App() {
             {stamps.map((s) => (
               <div
                 key={s.id}
-                className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-cyan-400/40 backdrop-blur-md text-xs shadow-lg flex items-center gap-2"
+                className="console-panel px-3 py-1.5 rounded-xl text-xs flex items-center gap-2"
               >
                 <span
                   className={`font-bold ${
                     s.role === 'culprit' ? 'text-rose-300' : 'text-cyan-300'
                   }`}
                 >
-                  {s.senderName}:
+                  {s.senderName}：
                 </span>
-                <span className="text-white font-semibold">{s.text}</span>
+                <span className="text-white font-bold">{s.text}</span>
               </div>
             ))}
           </div>
@@ -1517,13 +1593,13 @@ export default function App() {
 
         {/* モバイル用スタンプ選択ポップオーバー */}
         {showStampMenu && (
-          <div className="lg:hidden absolute top-2 right-2 z-30 rounded-2xl bg-slate-900/95 border border-white/15 p-2 flex flex-col gap-1 shadow-2xl">
+          <div className="lg:hidden absolute top-2 right-2 z-30 console-panel rounded-2xl p-2 flex flex-col gap-1">
             {QUICK_STAMPS.map((txt) => (
               <button
                 key={txt}
                 type="button"
                 onClick={() => handleSendStamp(txt)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-cyan-500/20 text-xs font-semibold text-white text-left"
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-cyan-500/20 text-xs font-bold text-white text-left"
               >
                 {txt}
               </button>
@@ -1542,7 +1618,7 @@ export default function App() {
             isHost={isHost}
             frameIndex={replayFrameIndex}
             frames={replayData.frames}
-            nearMissCount={replayData.nearMissCount}
+            totalSearches={replayData.totalSearches}
             onChangeFrame={setReplayFrameIndex}
             onRematch={handleRematch}
             onBackToLobby={handleBackToLobby}
@@ -1585,9 +1661,9 @@ export default function App() {
       </div>
 
       {/* PC / 横画面 右サイドバー */}
-      <aside className="hidden lg:flex lg:w-[344px] xl:w-[368px] shrink-0 h-full border-l border-white/10 bg-slate-950/65 p-4 flex-col gap-3 overflow-hidden">
-        {/* HUD */}
-        <div className="rounded-2xl bg-slate-900/75 backdrop-blur-md border border-white/10 p-3.5 relative overflow-hidden">
+      <aside className="hidden lg:flex lg:w-[348px] xl:w-[372px] shrink-0 h-full border-l border-cyan-400/20 bg-[#080E1C] p-4 flex-col gap-3 overflow-hidden">
+        {/* 状況パネル */}
+        <div className="console-panel rounded-2xl p-3.5 relative overflow-hidden">
           {isOpponentThinking && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-slate-800 overflow-hidden">
               <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-radar-sweep" />
@@ -1596,12 +1672,12 @@ export default function App() {
 
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-[10px] font-mono tracking-[0.22em] text-slate-400">
-                CITY CHASE
+              <div className="text-[10px] font-extrabold tracking-widest text-cyan-300">
+                シティチェイス
               </div>
-              <div className="text-xl font-black text-white flex items-baseline gap-2">
-                <span>ROUND {publicState.round}</span>
-                <span className="text-xs font-mono text-slate-400">/ {MAX_ROUNDS}</span>
+              <div className="text-xl font-black text-white flex items-baseline gap-1.5 mt-0.5">
+                <span>第{publicState.round}ラウンド</span>
+                <span className="text-xs font-bold text-slate-400">/ 全{MAX_ROUNDS}回</span>
               </div>
             </div>
 
@@ -1609,42 +1685,46 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMuted(sound.toggleMute())}
-                className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-200"
-                title="ミュート切替"
+                className="btn-console p-2 rounded-xl bg-slate-800 border border-slate-600/60 text-slate-100"
+                title="音のオンオフ"
               >
-                {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4 text-cyan-400" />}
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-cyan-300" />
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => setShowRulesModal(true)}
-                className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-200"
-                title="ルール"
+                className="btn-console p-2 rounded-xl bg-slate-800 border border-slate-600/60 text-slate-100"
+                title="あそび方"
               >
-                <BookOpen className="w-4 h-4" />
+                <BookOpen className="w-4 h-4 text-cyan-300" />
               </button>
             </div>
           </div>
 
           <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
             <span
-              className={`px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1.5 border ${
+              className={`px-2.5 py-1 rounded-lg font-extrabold inline-flex items-center gap-1.5 border ${
                 viewerRole === 'police'
-                  ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
-                  : 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                  ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+                  : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
               }`}
             >
               {viewerRole === 'police' ? <Shield className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-              担当: {viewerRole === 'police' ? '警察' : '犯人'}
+              担当：{viewerRole === 'police' ? '警察' : '犯人'}
             </span>
 
-            <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+            <span className="text-slate-200 font-bold flex items-center gap-1.5">
               {isOpponentThinking && <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />}
               {phaseLabel}
             </span>
           </div>
         </div>
 
-        {/* 操作パネル / リプレイパネル */}
+        {/* 操作パネル / ふりかえりパネル */}
         {publicState.phase === 'GAME_OVER' && replayData ? (
           <ReplayControls
             layout="desktop"
@@ -1653,7 +1733,7 @@ export default function App() {
             isHost={isHost}
             frameIndex={replayFrameIndex}
             frames={replayData.frames}
-            nearMissCount={replayData.nearMissCount}
+            totalSearches={replayData.totalSearches}
             onChangeFrame={setReplayFrameIndex}
             onRematch={handleRematch}
             onBackToLobby={handleBackToLobby}
@@ -1694,12 +1774,12 @@ export default function App() {
           />
         )}
 
-        {/* コンパクト捜査ログ */}
-        <div className="flex-1 min-h-0 rounded-2xl bg-slate-900/65 backdrop-blur-md border border-white/10 p-3 flex flex-col">
-          <div className="text-xs font-semibold text-slate-400 mb-2 flex items-center justify-between">
-            <span>捜査ログ</span>
+        {/* コンパクト捜査記録 */}
+        <div className="flex-1 min-h-0 console-panel rounded-2xl p-3 flex flex-col">
+          <div className="text-xs font-extrabold text-slate-300 mb-2 flex items-center justify-between">
+            <span>捜査記録</span>
             {publicState.settings.beginnerMode && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
                 初心者モード
               </span>
             )}
@@ -1710,14 +1790,14 @@ export default function App() {
                 key={log.id}
                 className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
                   log.tone === 'clue'
-                    ? 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-200 font-semibold'
                     : log.tone === 'success'
-                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 font-semibold'
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 font-bold'
                       : log.tone === 'alert'
-                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-200 font-semibold'
                         : log.tone === 'empty'
-                          ? 'bg-slate-950/40 border-white/5 text-slate-400'
-                          : 'bg-slate-950/60 border-white/10 text-slate-200'
+                          ? 'bg-slate-950/60 border-slate-800 text-slate-400'
+                          : 'console-subcard text-slate-200'
                 }`}
               >
                 {log.text}
@@ -1735,7 +1815,7 @@ export default function App() {
                   key={txt}
                   type="button"
                   onClick={() => handleSendStamp(txt)}
-                  className="py-1.5 px-1 rounded-lg bg-slate-800/80 hover:bg-cyan-500/20 border border-white/10 text-[10px] text-slate-200 truncate"
+                  className="btn-console py-1.5 px-1 rounded-lg bg-slate-800 border border-slate-600/60 text-[10px] font-bold text-slate-100 truncate"
                 >
                   {txt}
                 </button>
@@ -1746,7 +1826,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleBackToLobby}
-              className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs text-slate-400 hover:text-slate-200"
+              className="btn-console w-full py-2 rounded-xl bg-slate-800/90 border border-slate-600/60 text-xs font-bold text-slate-300 hover:text-white"
             >
               試合を中断して戻る
             </button>
@@ -1754,12 +1834,12 @@ export default function App() {
         </div>
       </aside>
 
-      {/* モバイル用捜査ログドロワー */}
+      {/* モバイル用捜査記録ドロワー */}
       {showLogDrawer && (
-        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
-          <div className="w-full max-w-md max-h-[75dvh] rounded-3xl bg-slate-900 border border-white/15 p-4 flex flex-col gap-3">
+        <div className="fixed inset-0 z-40 bg-black/80 flex items-end sm:items-center justify-center p-3">
+          <div className="w-full max-w-md max-h-[75dvh] console-panel rounded-3xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-white">捜査ログ</span>
+              <span className="text-sm font-black text-white">捜査記録</span>
               <div className="flex items-center gap-2">
                 {publicState.phase !== 'GAME_OVER' && (
                   <button
@@ -1768,7 +1848,7 @@ export default function App() {
                       setShowLogDrawer(false);
                       handleBackToLobby();
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-semibold"
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-bold"
                   >
                     中断して戻る
                   </button>
@@ -1777,6 +1857,7 @@ export default function App() {
                   type="button"
                   onClick={() => setShowLogDrawer(false)}
                   className="p-1.5 rounded-lg bg-slate-800 text-slate-300"
+                  aria-label="閉じる"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1786,7 +1867,7 @@ export default function App() {
               {[...publicState.logs].reverse().map((log) => (
                 <div
                   key={log.id}
-                  className="text-xs px-3 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-slate-200"
+                  className="text-xs px-3 py-2 rounded-xl console-subcard text-slate-200"
                 >
                   {log.text}
                 </div>
@@ -1798,21 +1879,22 @@ export default function App() {
 
       {/* ゲーム中ルールモーダル */}
       {showRulesModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-3xl bg-slate-900 border border-white/15 p-5 text-xs text-slate-300 leading-relaxed flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-white">操作＆ルール早見表</h3>
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="max-w-md w-full console-panel rounded-3xl p-5 text-xs text-slate-200 leading-relaxed flex flex-col gap-3">
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <h3 className="text-base font-black text-white">操作とルール早見表</h3>
               <button
                 type="button"
                 onClick={() => setShowRulesModal(false)}
                 className="p-1.5 rounded-lg bg-slate-800 text-slate-300"
+                aria-label="閉じる"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div>・警察は1Rに3機すべて「隣接交差点へ移動」または「周囲4ビルの1棟を捜索」を行います。</div>
-            <div>・犯人はR2以降、上下左右の未訪問ビルへ1マス移動し痕跡（R1黄 / R6赤 / 他青）を残します。</div>
-            <div>・盤面の緑リング（移動）や黄枠ビル（捜索）を1回タップでプレビュー、同じ場所をもう1回タップ（または確定ボタン）で実行します。</div>
+            <div>・警察は1ラウンドごとに3機すべて「隣の交差点へ移動」または「周囲4棟のうち1つを捜索」します。</div>
+            <div>・犯人は2ラウンド目以降、上下左右の未訪問ビルへ1マス移動し、痕跡（1回目：黄 / 6回目：赤 / その他：青）を残します。</div>
+            <div>・盤面の緑リング（移動）や黄枠ビル（捜索）を1回タップで確認表示し、同じ場所をもう1回タップ（または決定ボタン）で実行します。</div>
           </div>
         </div>
       )}
